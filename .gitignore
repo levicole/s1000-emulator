@@ -1,0 +1,5 @@
+node_modules/
+test/.tmp-*
+*.zip
+!/**/*.html
+.DS_Store

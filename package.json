@@ -1,0 +1,11 @@
+{
+  "name": "break-stretcher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Akai S1000-style timestretch and M8 slice export, in the browser",
+  "scripts": {
+    "test": "node test/stretcher.test.mjs",
+    "start": "open stretcher.html"
+  }
+}
