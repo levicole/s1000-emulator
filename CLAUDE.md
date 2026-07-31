@@ -7,31 +7,32 @@ load a folder of breaks, mangle them, place slice points, batch out a zip.
 ## Running it
 
 ```
-npm start                    # http://localhost:8787
+npm start                    # vite dev server, http://localhost:8787
 ```
 
-**You cannot `open index.html` any more.** The page loads `src/main.mjs` as a
-native ES module, and browsers refuse module imports over `file://` — you get a
-blank page and a CORS error in the console. Serve it over HTTP. `serve.mjs` is a
-~40-line `node:http` static server with no dependencies; that is the whole
-reason it exists.
+**You cannot `open index.html`.** It is a Vite entry point — the real work is
+`src/main.jsx`, and the page needs the dev server (or a build) to resolve the
+module graph and JSX. Serve it.
 
-There is still no bundler and no runtime dependency. `index.html` holds markup
-and CSS; the JS lives in `src/` as plain ES modules that browsers load directly.
-File decode goes through the Web Audio API (`decodeAudioData`); every DSP
-operation is plain `Float32Array` arithmetic. Web Audio is used *only* for
+The UI is React 19. The DSP is not: `src/dsp/`, `src/wav.mjs`, and `src/zip.mjs`
+are plain ES modules over typed arrays with no imports from React, no DOM, and no
+Web Audio. File decode goes through the Web Audio API (`decodeAudioData`); every
+DSP operation is plain `Float32Array` arithmetic. Web Audio is used *only* for
 decoding and preview playback, never for processing.
 
 Tests need Node 18+:
 
 ```
-npm test          # unit — pure functions, no browser
-npm run test:smoke   # end-to-end in headless Chrome (needs `npm start` running)
+npm test          # both suites
+npm run test:dsp  # DSP only — pure node, zero dependencies
+npm run test:ui   # store + components, vitest + jsdom
+npm run test:watch
 ```
 
-`npm test` has no dependencies. `npm run test:smoke` drives real Chrome over the
-DevTools Protocol and needs Chrome installed at the standard macOS path (override
-with `CHROME_PATH`).
+`npm run test:dsp` is deliberately still a dependency-free script that runs under
+bare `node` and calls `process.exit`. That is why vitest's `include` names its two
+files explicitly instead of globbing `test/` — globbing pulls in the DSP suite and
+its `process.exit` tears down the vitest worker.
 
 ## Deploying
 
@@ -39,14 +40,15 @@ Static hosting on Cloudflare Workers — the DSP runs client-side, so Cloudflare
 only serves files.
 
 ```
-npm run build     # copies index.html + src/ into dist/
+npm run build     # vite build -> dist/
 npm run preview   # wrangler dev against dist/
 npm run deploy    # wrangler deploy
 ```
 
-`build.mjs` is a file copy, not a bundle. Its only job is keeping `CLAUDE.md`,
-`test/`, and `wrangler.jsonc` out of the published directory — `dist/` is the
-deployable surface and nothing else should end up there.
+`dist/` is the deployable surface: `index.html` plus a hashed JS and CSS bundle.
+`CLAUDE.md`, `test/`, and `wrangler.jsonc` sit outside Vite's root copy and cannot
+leak into it. The old `build.mjs` file-copy script is gone — Vite's `outDir` does
+the same job.
 
 **The DSP deliberately does not run server-side.** A Worker-side stretch endpoint
 would need a WASM decoder to replace `decodeAudioData` and would have to fit
@@ -83,6 +85,7 @@ nowhere else.
 
 ```
 index.html          markup + CSS only; loads src/main.mjs as a module
+index.html          Vite entry; a <div id="root"> and one module script
 src/
   dsp/
     stretch.mjs     stretch, resample, crunch, processChannel,
@@ -91,35 +94,49 @@ src/
     util.mjs        clamp
   wav.mjs           encodeWav, mixdown
   zip.mjs           crc32, zipParts, makeZip
+  styles.css        the whole panel; imported by main.jsx
+  main.jsx          createRoot + <App />
   ui/
-    state.mjs       the S global, AC() audio context, $() lookup
-    waveform.mjs    buildPeaks, draw
-    slices.mjs      currentSlices, setSlices, evenSlices
-  main.mjs          DOM wiring: file handling, preview, export, controls
-build.mjs           copies index.html + src/ -> dist/
-serve.mjs           node:http dev server
+    params.mjs      PARAMS: every control's range, default, formatter
+    store.mjs       reducer over files + slices. Pure, no React
+    useStretcher.mjs  the hook: decode, debounced reprocess, preview, export
+    App.jsx         panel layout
+    Controls.jsx    Row + Control, driven by PARAMS
+    Waveform.jsx    canvas render + pointer editing
+    Queue.jsx       drop zone + file list
+vite.config.mjs     build + vitest config
 ```
 
-**`src/dsp/`, `src/wav.mjs`, and `src/zip.mjs` touch no browser APIs.** They are
-pure functions over typed arrays and are imported directly by the unit tests. Keep
-them that way — it is what makes the DSP testable in Node and what would let a
-Worker or a Web Worker reuse them unchanged.
+**`src/dsp/`, `src/wav.mjs`, and `src/zip.mjs` touch no browser APIs and import
+nothing from React.** They are pure functions over typed arrays, imported directly
+by the DSP tests. Keep them that way — it is what makes the DSP testable in bare
+Node and what would let a Worker or a Web Worker reuse them unchanged.
 
-`resolveParams(controls, sr)` replaced the old DOM-reading `readParams()`. The
-caller assembles a plain object (`main.mjs:controls()` reads the panel) and passes
-values in; the DSP never reaches into the document.
+The React layer is deliberately thin over that core, in three tiers:
+
+- **`params.mjs` is the single source of truth for controls.** Range, default,
+  and readout formatter in one place. Adding a knob is one line here. The old code
+  spread this across HTML attributes, a `fmt` table, a `LIVE` id list, and a
+  hardcoded defaults object in the reset handler — four edits, and the reset
+  defaults could silently drift from the markup defaults.
+- **`store.mjs` is a pure reducer.** Every state transition the UI can cause is a
+  case in it, so file-removal index math and slice rescaling are testable without
+  rendering anything. It holds invariants 2 and 4.
+- **`useStretcher.mjs` owns everything impure**: the AudioContext, decode, the
+  debounced reprocess effect, preview, and export.
 
 Two seams worth knowing:
 
-- **`slices.mjs` notifies via `onSlicesChanged()` rather than calling `draw()`.**
-  `waveform.mjs` imports `currentSlices` from `slices.mjs`, so a direct call back
-  into the renderer would be a circular import. `main.mjs` registers the listener.
+- **`dspControls()` in `params.mjs` is the boundary between panel and DSP.** It
+  maps panel values onto exactly what `resolveParams` consumes and drops UI-only
+  params (`sens`, `sliceN`, `chans`, `wcue`), so changing those never invalidates
+  a processed buffer. The reprocess effect keys off `DSP_KEYS` for the same reason.
 - **`makeZip()` wraps `zipParts()`.** `zipParts` returns raw byte chunks so tests
   can walk the layout without depending on `Blob`; only `makeZip` touches Blob.
 
-`window.__stretcher` is exposed at the end of `main.mjs` purely so the smoke test
-can push an `AudioBuffer` through the pipeline without synthesising file drops.
-It is a test seam, not API.
+Canvas drawing in `Waveform.jsx` stays imperative on purpose. It repaints on every
+slider drag, and React has nothing useful to add to a `fillRect` loop; the peak
+cache lives in a ref and is dropped when the audio changes.
 
 Signal chain, per channel, in `processChannel()`:
 
@@ -168,29 +185,41 @@ the chunk order string is exactly `fmt ,cue ,data`.
 tops out at 32 for transient/silence modes and around 128 for even division.
 
 **5. Parameter rows share one grid geometry.**
-`.row` is `grid-template-columns: 88px minmax(0,1fr) 52px` — label, control, value.
-Both `.pgrid` columns inherit it, which is the only reason controls align across
-columns. Rows without a value readout get `.row--full` so the control spans into
-the third track. Do not convert `.row` back to flexbox; alignment stops being
-structural and starts being coincidental. `input[type=range]` needs `margin: 0`
-or browsers add 2px and knock sliders out of line with selects.
+`.row` in `src/styles.css` is `grid-template-columns: 88px minmax(0,1fr) 52px` —
+label, control, value. Both `.pgrid` columns inherit it, which is the only reason
+controls align across columns. Rows without a value readout get `.row--full` so the
+control spans into the third track. Do not convert `.row` back to flexbox; alignment
+stops being structural and starts being coincidental. `input[type=range]` needs
+`margin: 0` or browsers add 2px and knock sliders out of line with selects.
+
+The geometry is emitted in exactly one place — the `Row` component in
+`Controls.jsx`. Do not hand-roll a row in a panel or special-case a width there;
+keep the geometry in the stylesheet and go through `Row`.
 
 ## Testing
 
-`test/stretcher.test.mjs` imports the real modules from `src/`. The old `grab()`
-string-scraper that pulled functions out of `stretcher.html` is **gone**, and with
-it the constraint that every tested function stay top-level with an unindented
-closing brace. Nest and refactor freely; just keep `src/dsp/`, `src/wav.mjs`, and
-`src/zip.mjs` free of browser APIs so they stay importable in Node.
+Three suites, in descending order of how much they'd hurt to lose.
 
-`test/smoke.mjs` covers what unit tests structurally cannot: that `index.html`
-actually loads its module graph, that a decoded `AudioBuffer` survives the DSP
-chain *in a browser*, and that the buttons are wired to the functions. It drives
-headless Chrome over the DevTools Protocol — no Playwright, no dependency — and
-writes `test/smoke.png`. **Look at that screenshot**; a page can load with zero
-console errors and still render nothing.
+`test/stretcher.test.mjs` (`npm run test:dsp`) imports the real modules from `src/`
+and runs under bare `node` with no dependencies. It is untouched by the React port,
+which is the point: the DSP has no UI coupling to break. Keep `src/dsp/`,
+`src/wav.mjs`, and `src/zip.mjs` free of browser APIs so it stays that way.
 
-Unit coverage:
+`test/store.test.mjs` covers the reducer — file-queue index math, slice
+normalisation, and the length rescale. This layer used to be imperative code inside
+`main.mjs` and was structurally untestable.
+
+`test/app.test.jsx` renders the real `<App />` in jsdom: the panel draws, every
+`PARAMS` control and action button exists, readouts track their sliders, Reset
+restores declared defaults, and `dspControls` still produces what `resolveParams`
+consumes. That last one is the port's real risk — the UI drifting out of the DSP's
+dialect — and it is cheap to check.
+
+**jsdom has no canvas and no Web Audio**, so `test/setup.mjs` stubs both. That
+means component tests prove wiring, not rendering. They cannot tell you the
+waveform actually drew. For that, run the app and look at it.
+
+DSP coverage:
 
 - stretch output length across ratios 0.5 / 1.0 / 2.0 / 3.5
 - no NaN or Inf in output
@@ -209,14 +238,24 @@ Unit coverage:
 - transient count on a synthetic click track, ascending order, 128 cap
 - `crc32` against the known value for a single zero byte
 
-Smoke coverage (`npm run test:smoke`): module graph loads with no console errors,
-canvas gets sized, stretch ratio holds in-browser, LCD readouts update, exported
-header is `RIFF/WAVE/fmt /cue `, and Divide / Transients / Clear / Reset are wired.
+Store coverage: selection survives files arriving, selection shifts correctly when
+a file before it is removed, removing the last file returns to no-selection, slices
+sort/dedupe/clamp, the 128 cap holds, and markers rescale on a length change without
+escaping the new buffer.
 
-Not covered: pointer interaction (drag-to-move, alt-click-to-delete), transient
-detection *quality* (inherently subjective), and whether the M8 hardware actually
-reads the files. **Put one exported WAV on the SD card and confirm slices appear
-before trusting a batch of fifty.**
+Component coverage: empty state, every `PARAMS` control and action button renders,
+ratio/splice/transpose/rate readouts format correctly, Reset restores defaults,
+slice buttons are safe with no audio loaded, drop-zone highlight toggles, and
+`dspControls` maps cleanly onto `resolveParams`.
+
+Not covered: pointer interaction (drag-to-move, alt-click-to-delete), canvas
+rendering, transient detection *quality* (inherently subjective), and whether the
+M8 hardware actually reads the files. **Put one exported WAV on the SD card and
+confirm slices appear before trusting a batch of fifty.**
+
+The old `test/smoke.mjs` headless-Chrome driver is gone; vitest covers its DOM
+assertions. What it uniquely bought — proof the page renders — is now a manual
+check. `npm start` and look at the panel after any UI change.
 
 ## Known gaps
 
@@ -232,8 +271,14 @@ Roughly in the order I'd tackle them:
   drums, slightly coarse on tonal material.
 - **No per-file parameter overrides.** Batch applies one settings snapshot to
   everything. Per-file params would mean a settings object on each queue entry.
-- **No preset save/recall.** Would need serialising the control values; there's
-  no persistence layer at all right now.
+- **Only the selected file stays reprocessed.** Every other queue entry's
+  `processed` array is whatever it was when last selected, so batch export
+  deliberately re-renders all but the current file rather than trusting those
+  caches. Making the cache parameter-aware (store the `dspControls` snapshot
+  alongside it) would let batch skip that work safely.
+- **No preset save/recall.** `PARAMS` now makes this nearly free — `defaults()`
+  already describes the whole control surface, so serialising the params object
+  is most of the work. There's no persistence layer yet.
 - **Slice preview doesn't audition individual slices** — playback is whole-file only.
 - **No loop point (`smpl` chunk) support.** The M8 reads loop markers too. Note
   invariant 3 before adding it: chunk placement is constrained.
@@ -260,12 +305,19 @@ plugin's parameter list and state; `amigo_batch.py` renders a folder. Needs
 ## Conventions
 
 - Two-space indent, semicolons, double quotes in JS.
-- No frameworks, no bundler, no dependencies. If a change seems to need a library,
-  it probably needs less code instead.
-- CSS custom properties for all colour and type; the palette is at the top of the
-  `<style>` block. The visual direction is an S1000 front panel: putty-grey
-  chassis, recessed backlit LCD in yellow-green, one red accent. Canvas drawing
-  can't read CSS variables, so `draw()` hardcodes `#1a2108` and `#b4c24e` — keep
-  those in sync with `--lcd-ink` and `--lcd` by hand.
+- **React and Vite are the only frameworks here, and the DSP does not use them.**
+  The dependency budget is deliberately small: React, react-dom, and the build and
+  test toolchain. No state library, no component library, no CSS framework, no
+  utility grab-bags. If a change seems to need a library, it probably needs less
+  code instead — that rule survived the port and still applies.
+- **Function components and hooks only.** State lives in the reducer in
+  `store.mjs` or in `useStretcher`. Do not scatter `useState` through the panel
+  components; they take props and render.
+- CSS custom properties for all colour and type; the palette is at the top of
+  `src/styles.css`. Plain CSS, no modules and no CSS-in-JS — the stylesheet is one
+  file describing one physical object. The visual direction is an S1000 front
+  panel: putty-grey chassis, recessed backlit LCD in yellow-green, one red accent.
+  Canvas drawing can't read CSS variables, so `Waveform.jsx` hardcodes `#1a2108`
+  and `#b4c24e` — keep those in sync with `--lcd-ink` and `--lcd` by hand.
 - Copy is sentence case, active voice, and names what a control does rather than
   how it's implemented.

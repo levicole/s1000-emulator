@@ -1,19 +1,31 @@
 {
   "name": "break-stretcher",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Akai S1000-style timestretch and M8 slice export, in the browser",
   "scripts": {
-    "test": "node test/stretcher.test.mjs",
-    "test:smoke": "node test/smoke.mjs",
-    "build": "node build.mjs",
-    "start": "node serve.mjs",
-    "dev": "node serve.mjs",
+    "test": "node test/stretcher.test.mjs && vitest run",
+    "test:dsp": "node test/stretcher.test.mjs",
+    "test:ui": "vitest run",
+    "test:watch": "vitest",
+    "build": "vite build",
+    "start": "vite",
+    "dev": "vite",
     "preview": "npm run build && npx wrangler dev",
     "deploy": "npm run build && npx wrangler deploy"
   },
   "devDependencies": {
+    "@testing-library/jest-dom": "^7.0.0",
+    "@testing-library/react": "^16.3.2",
+    "@vitejs/plugin-react": "^6.0.5",
+    "jsdom": "^29.1.1",
+    "vite": "^8.2.0",
+    "vitest": "^4.1.10",
     "wrangler": "^4.42.0"
+  },
+  "dependencies": {
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
   }
 }
