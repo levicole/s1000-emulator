@@ -7,22 +7,51 @@ load a folder of breaks, mangle them, place slice points, batch out a zip.
 ## Running it
 
 ```
-open stretcher.html          # macOS
+npm start                    # http://localhost:8787
 ```
 
-No build step, no server, no runtime dependencies. `stretcher.html` is one
-self-contained file — markup, CSS, and JS. File decode goes through the Web Audio
-API (`decodeAudioData`); every DSP operation is plain `Float32Array` arithmetic.
-Web Audio is used *only* for decoding and preview playback, never for processing.
+**You cannot `open index.html` any more.** The page loads `src/main.mjs` as a
+native ES module, and browsers refuse module imports over `file://` — you get a
+blank page and a CORS error in the console. Serve it over HTTP. `serve.mjs` is a
+~40-line `node:http` static server with no dependencies; that is the whole
+reason it exists.
+
+There is still no bundler and no runtime dependency. `index.html` holds markup
+and CSS; the JS lives in `src/` as plain ES modules that browsers load directly.
+File decode goes through the Web Audio API (`decodeAudioData`); every DSP
+operation is plain `Float32Array` arithmetic. Web Audio is used *only* for
+decoding and preview playback, never for processing.
 
 Tests need Node 18+:
 
 ```
-npm test
+npm test          # unit — pure functions, no browser
+npm run test:smoke   # end-to-end in headless Chrome (needs `npm start` running)
 ```
 
-There is no package to install. `npm test` runs `node test/stretcher.test.mjs`,
-which has no dependencies.
+`npm test` has no dependencies. `npm run test:smoke` drives real Chrome over the
+DevTools Protocol and needs Chrome installed at the standard macOS path (override
+with `CHROME_PATH`).
+
+## Deploying
+
+Static hosting on Cloudflare Workers — the DSP runs client-side, so Cloudflare
+only serves files.
+
+```
+npm run build     # copies index.html + src/ into dist/
+npm run preview   # wrangler dev against dist/
+npm run deploy    # wrangler deploy
+```
+
+`build.mjs` is a file copy, not a bundle. Its only job is keeping `CLAUDE.md`,
+`test/`, and `wrangler.jsonc` out of the published directory — `dist/` is the
+deployable surface and nothing else should end up there.
+
+**The DSP deliberately does not run server-side.** A Worker-side stretch endpoint
+would need a WASM decoder to replace `decodeAudioData` and would have to fit
+inside the per-request CPU limit — a folder of long breaks is exactly the case
+that blows it. Client-side processing also means audio never leaves the machine.
 
 ## The one thing to understand before changing the DSP
 
@@ -52,22 +81,45 @@ nowhere else.
 
 ## Architecture
 
-Single file, sections marked by banner comments. Grep for these rather than
-trusting line numbers:
+```
+index.html          markup + CSS only; loads src/main.mjs as a module
+src/
+  dsp/
+    stretch.mjs     stretch, resample, crunch, processChannel,
+                    resolveParams, processBuffer
+    transients.mjs  detectTransients, MAX_SLICES
+    util.mjs        clamp
+  wav.mjs           encodeWav, mixdown
+  zip.mjs           crc32, zipParts, makeZip
+  ui/
+    state.mjs       the S global, AC() audio context, $() lookup
+    waveform.mjs    buildPeaks, draw
+    slices.mjs      currentSlices, setSlices, evenSlices
+  main.mjs          DOM wiring: file handling, preview, export, controls
+build.mjs           copies index.html + src/ -> dist/
+serve.mjs           node:http dev server
+```
 
-| Banner | Contains |
-|---|---|
-| `state` | The `S` global: loaded files, current selection, processed audio, peak cache |
-| `DSP — Akai-style cyclic timestretch` | `stretch()`, `resample()`, `crunch()`, `processChannel()`, `readParams()`, `processBuffer()` |
-| `transient detection` | `detectTransients()` — RMS flux with a 30ms minimum gap |
-| `WAV writer` | `encodeWav()`, `mixdown()` |
-| `minimal store-only zip` | `crc32()`, `makeZip()` |
-| `waveform display` | `buildPeaks()`, `draw()` |
-| `slices` | `currentSlices()`, `setSlices()`, canvas pointer handling |
-| `file handling` | `addFiles()`, `select()`, `reprocess()`, `refreshMeta()`, `renderQueue()` |
-| `preview` | Playback via `AudioBufferSourceNode` |
-| `export` | `slicesFor()`, single and batch export |
-| `controls` | `bind()`, the `fmt` readout formatters, Reset |
+**`src/dsp/`, `src/wav.mjs`, and `src/zip.mjs` touch no browser APIs.** They are
+pure functions over typed arrays and are imported directly by the unit tests. Keep
+them that way — it is what makes the DSP testable in Node and what would let a
+Worker or a Web Worker reuse them unchanged.
+
+`resolveParams(controls, sr)` replaced the old DOM-reading `readParams()`. The
+caller assembles a plain object (`main.mjs:controls()` reads the panel) and passes
+values in; the DSP never reaches into the document.
+
+Two seams worth knowing:
+
+- **`slices.mjs` notifies via `onSlicesChanged()` rather than calling `draw()`.**
+  `waveform.mjs` imports `currentSlices` from `slices.mjs`, so a direct call back
+  into the renderer would be a circular import. `main.mjs` registers the listener.
+- **`makeZip()` wraps `zipParts()`.** `zipParts` returns raw byte chunks so tests
+  can walk the layout without depending on `Blob`; only `makeZip` touches Blob.
+
+`window.__stretcher` is exposed at the end of `main.mjs` purely so the smoke test
+can push an `AudioBuffer` through the pipeline without synthesising file drops.
+It is a test seam, not API.
 
 Signal chain, per channel, in `processChannel()`:
 
@@ -125,18 +177,20 @@ or browsers add 2px and knock sliders out of line with selects.
 
 ## Testing
 
-`test/stretcher.test.mjs` extracts functions out of `stretcher.html` by string
-matching and imports them as a module, so tests run against shipped code rather
-than a drifting copy.
+`test/stretcher.test.mjs` imports the real modules from `src/`. The old `grab()`
+string-scraper that pulled functions out of `stretcher.html` is **gone**, and with
+it the constraint that every tested function stay top-level with an unindented
+closing brace. Nest and refactor freely; just keep `src/dsp/`, `src/wav.mjs`, and
+`src/zip.mjs` free of browser APIs so they stay importable in Node.
 
-**This extraction is brittle by design tradeoff.** `grab()` finds a function
-signature and slices to the next `\n}` — the first closing brace at column zero.
-It therefore requires that every extracted function stays top-level with its
-closing brace unindented. If you nest one of them, wrap them in a module, or
-change brace style, `grab()` breaks loudly with `not found:` — fix the extractor,
-don't work around it.
+`test/smoke.mjs` covers what unit tests structurally cannot: that `index.html`
+actually loads its module graph, that a decoded `AudioBuffer` survives the DSP
+chain *in a browser*, and that the buttons are wired to the functions. It drives
+headless Chrome over the DevTools Protocol — no Playwright, no dependency — and
+writes `test/smoke.png`. **Look at that screenshot**; a page can load with zero
+console errors and still render nothing.
 
-Coverage:
+Unit coverage:
 
 - stretch output length across ratios 0.5 / 1.0 / 2.0 / 3.5
 - no NaN or Inf in output
@@ -149,11 +203,20 @@ Coverage:
 - plain export omits `cue ` entirely
 - stereo channel count and block align, stereo-to-mono mixdown
 - zip local header, EOCD signature and entry count
+- `resolveParams` ms→frames, xfade percentage, semitone→rate, mode→intell
+- 4-bit quantisation survives the full chain (proves crunch stays last)
+- `processBuffer` channel count and length on an AudioBuffer-shaped object
+- transient count on a synthetic click track, ascending order, 128 cap
+- `crc32` against the known value for a single zero byte
 
-Not covered: canvas rendering, pointer interaction, transient detection quality
-(inherently subjective), and whether the M8 hardware actually reads the files.
-**Put one exported WAV on the SD card and confirm slices appear before trusting a
-batch of fifty.**
+Smoke coverage (`npm run test:smoke`): module graph loads with no console errors,
+canvas gets sized, stretch ratio holds in-browser, LCD readouts update, exported
+header is `RIFF/WAVE/fmt /cue `, and Divide / Transients / Clear / Reset are wired.
+
+Not covered: pointer interaction (drag-to-move, alt-click-to-delete), transient
+detection *quality* (inherently subjective), and whether the M8 hardware actually
+reads the files. **Put one exported WAV on the SD card and confirm slices appear
+before trusting a batch of fifty.**
 
 ## Known gaps
 
@@ -161,8 +224,9 @@ Roughly in the order I'd tackle them:
 
 - **Batch runs on the main thread.** `btnAll` yields with `setTimeout(0)` between
   files so the UI doesn't freeze outright, but a folder of long breaks stutters.
-  Moving `processBuffer` into a Web Worker pool is the clear next step and the DSP
-  is already pure functions over typed arrays, so it should port cleanly.
+  Moving `processBuffer` into a Web Worker pool is the clear next step — and now
+  that `src/dsp/` is a browser-API-free ES module, a worker can `import` it
+  directly with no extraction or duplication.
 - **No undo on slice edits.** Alt-clicking the wrong marker means redoing it.
 - **`intell` correlation search steps 2 samples at a time** for speed. Fine on
   drums, slightly coarse on tonal material.
@@ -175,6 +239,10 @@ Roughly in the order I'd tackle them:
   invariant 3 before adding it: chunk placement is constrained.
 
 ## Reference material
+
+> **Not in this repo.** `reference/` is described below but has never been
+> committed — it is untracked locally or lives elsewhere. Don't go looking for it
+> in a fresh clone; either restore it or drop this section.
 
 `reference/` holds the abandoned first approach: driving the PotenzaDSP Amigo
 VST3 headlessly via Spotify's `pedalboard`. It was dropped because Amigo is an

@@ -1,5 +1,8 @@
 node_modules/
+dist/
+.wrangler/
 test/.tmp-*
+test/smoke.png
 *.zip
 !/**/*.html
 .DS_Store

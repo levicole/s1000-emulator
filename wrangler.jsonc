@@ -1,0 +1,11 @@
+{
+  // Static asset hosting on Cloudflare Workers. There is no Worker script:
+  // the DSP runs client-side, so Cloudflare only serves files. Adding a
+  // server-side stretch endpoint would mean replacing decodeAudioData with
+  // a WASM decoder and living inside the per-request CPU limit.
+  "name": "break-stretcher",
+  "compatibility_date": "2026-07-29",
+  "assets": {
+    "directory": "./dist"
+  }
+}

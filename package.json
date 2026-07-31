@@ -1,11 +1,19 @@
 {
   "name": "break-stretcher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Akai S1000-style timestretch and M8 slice export, in the browser",
   "scripts": {
     "test": "node test/stretcher.test.mjs",
-    "start": "open stretcher.html"
+    "test:smoke": "node test/smoke.mjs",
+    "build": "node build.mjs",
+    "start": "node serve.mjs",
+    "dev": "node serve.mjs",
+    "preview": "npm run build && npx wrangler dev",
+    "deploy": "npm run build && npx wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.42.0"
   }
 }
