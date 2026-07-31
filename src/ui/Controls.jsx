@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { PARAMS, format } from "./params.mjs";
 
 /* ============================================================
@@ -8,6 +9,14 @@ import { PARAMS, format } from "./params.mjs";
    two .pgrid columns line up. Rows without a readout get .row--full so
    the control spans into the third track. Do not special-case widths
    here; keep the geometry in the stylesheet.
+
+   Control is memoised. Dragging one slider changes one entry in the
+   params object, but every Control receives a new element on that
+   render; without memo all thirteen reconcile per input event. React's
+   dev build tags each created element for DevTools (addObjectToProperties
+   / addValueToProperties), which made that the single largest cost in a
+   profiled drag — far above the DSP itself. `onChange` must therefore
+   stay referentially stable, which is why setParam is a useCallback.
    ============================================================ */
 
 export function Row({ id, children, full }){
@@ -23,7 +32,7 @@ export function Row({ id, children, full }){
 /* One control, driven entirely by its PARAMS entry. Adding a knob means
    adding a line to params.mjs — not editing markup, a format table, and
    a defaults object in three files. */
-export function Control({ id, value, onChange }){
+export const Control = memo(function Control({ id, value, onChange }){
   const p = PARAMS[id];
   const set = e => onChange(id, e.target.value);
 
@@ -51,4 +60,4 @@ export function Control({ id, value, onChange }){
       <span className="val" data-testid={id + "V"}>{format(id, value)}</span>
     </Row>
   );
-}
+});

@@ -7,11 +7,15 @@ import Waveform from "./Waveform.jsx";
 import Queue from "./Queue.jsx";
 import { format } from "./params.mjs";
 
+const NO_SLICES = [];
+
 export default function App(){
   const s = useStretcher();
   const { file, meta, params, setParam } = s;
   const channels = file && file.processed;
-  const slices = (file && file.slices) || [];
+  /* A literal [] fallback would be a new array every render and would defeat
+     Waveform's memo, repainting the canvas on every keystroke. */
+  const slices = (file && file.slices) || NO_SLICES;
 
   /* Dropping a file anywhere outside the drop zone would otherwise make
      the browser navigate to it. */

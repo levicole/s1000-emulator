@@ -1,4 +1,4 @@
-import { useRef, useEffect, useCallback } from "react";
+import { memo, useRef, useEffect, useCallback } from "react";
 import { clamp } from "../dsp/util.mjs";
 
 /* ============================================================
@@ -28,7 +28,7 @@ export function buildPeaks(ch, cols){
   return p;
 }
 
-export default function Waveform({ channels, slices, onSlices }){
+function Waveform({ channels, slices, onSlices }){
   const ref = useRef(null);
   const peaks = useRef(null);
   const drag = useRef(-1);
@@ -150,3 +150,10 @@ export default function Waveform({ channels, slices, onSlices }){
     />
   );
 }
+
+/* Memoised on identity of channels/slices/onSlices. The panel re-renders on
+   every keystroke, but the audio only changes when the debounced reprocess
+   lands — without this the canvas repaints on each input event for nothing.
+   `slices` comes straight from the store and keeps its identity between
+   unrelated renders, so reference equality is the correct test here. */
+export default memo(Waveform);

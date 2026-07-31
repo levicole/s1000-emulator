@@ -1,9 +1,12 @@
-import { useState, useRef } from "react";
+import { memo, useState, useRef } from "react";
 
 /* Drop zone + file queue. The window-level dragover/drop preventDefault
    pair stops the browser from navigating away when a break is dropped
-   outside the target. */
-export default function Queue({ files, cur, onAdd, onSelect, onRemove }){
+   outside the target.
+
+   Memoised: the queue only changes when files are added, removed, or
+   selected, but the panel re-renders on every slider event. */
+function Queue({ files, cur, onAdd, onSelect, onRemove }){
   const [over, setOver] = useState(false);
   const picker = useRef(null);
 
@@ -49,3 +52,5 @@ export default function Queue({ files, cur, onAdd, onSelect, onRemove }){
     </>
   );
 }
+
+export default memo(Queue);
