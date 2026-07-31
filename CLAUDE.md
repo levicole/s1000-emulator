@@ -134,9 +134,38 @@ Two seams worth knowing:
 - **`makeZip()` wraps `zipParts()`.** `zipParts` returns raw byte chunks so tests
   can walk the layout without depending on `Blob`; only `makeZip` touches Blob.
 
-Canvas drawing in `Waveform.jsx` stays imperative on purpose. It repaints on every
-slider drag, and React has nothing useful to add to a `fillRect` loop; the peak
-cache lives in a ref and is dropped when the audio changes.
+Canvas drawing in `Waveform.jsx` stays imperative on purpose. React has nothing
+useful to add to a `fillRect` loop; the peak cache lives in a ref and is dropped
+when the audio changes.
+
+### Panel performance
+
+**`Control`, `Waveform`, and `Queue` are memoised, and it is load-bearing.**
+Dragging one slider changes one key in `params`, but `App` re-renders and would
+otherwise recreate and reconcile all thirteen controls plus the canvas per input
+event.
+
+Two things keep those memos effective; both are easy to break by accident:
+
+- **`setParam` must stay a stable `useCallback`.** A fresh `onChange` identity
+  per render makes every `Control` re-render and the memo pointless.
+- **`App` uses a module-level `NO_SLICES` constant, not a literal `[]`.** An
+  inline fallback is a new array every render and defeats `Waveform`'s memo on its
+  own.
+
+If the panel feels laggy, **profile before optimising the DSP — it is almost
+certainly not the DSP.** Measured on a 4s break with a 25-event drag: the stretch
+is ~4ms, the canvas redraw ~1ms, and the debounce correctly collapses 25 events
+into one reprocess. Production drags cost ~0.8ms median per event with no long
+tasks.
+
+**Dev-mode drags are meaningfully slower than production, and that is expected.**
+React's development build hands every created element to DevTools' props
+serialiser (`addObjectToProperties` / `addValueToProperties`); before memoisation
+that was ~145ms of ~185ms of real work in one drag. The remainder comes from
+`App`'s own element tree and is stripped from the production bundle. Confirm any
+lag against `npm run build && npx vite preview` before restructuring components to
+chase it.
 
 Signal chain, per channel, in `processChannel()`:
 
