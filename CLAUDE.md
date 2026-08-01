@@ -325,25 +325,6 @@ Roughly in the order I'd tackle them:
 - **No loop point (`smpl` chunk) support.** The M8 reads loop markers too. Note
   invariant 3 before adding it: chunk placement is constrained.
 
-## Reference material
-
-> **Not in this repo.** `reference/` is described below but has never been
-> committed — it is untracked locally or lives elsewhere. Don't go looking for it
-> in a fresh clone; either restore it or drop this section.
-
-`reference/` holds the abandoned first approach: driving the PotenzaDSP Amigo
-VST3 headlessly via Spotify's `pedalboard`. It was dropped because Amigo is an
-instrument, not an effect, so each break has to be loaded into the sampler and
-triggered by MIDI — and the sample path isn't an automatable parameter. The
-scripts work around that by swapping files through a fixed path and restoring a
-saved plugin state blob.
-
-These are kept for one genuinely useful purpose: **A/B validation.** Render the
-same break through real Amigo and through this tool, then compare. That's the
-only way to check how close the emulation actually is. `amigo_probe.py` dumps the
-plugin's parameter list and state; `amigo_batch.py` renders a folder. Needs
-`pip install pedalboard mido` and an authorised Amigo install.
-
 ## Conventions
 
 - Two-space indent, semicolons, double quotes in JS.
