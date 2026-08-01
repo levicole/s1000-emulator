@@ -7,5 +7,11 @@
   "compatibility_date": "2026-07-29",
   "assets": {
     "directory": "./dist"
-  }
+  },
+  "routes": [
+    {
+      "pattern": "s1000.levicole.dev",
+      "custom_domain": true
+    }
+  ]
 }
