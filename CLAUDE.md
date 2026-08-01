@@ -84,7 +84,6 @@ nowhere else.
 ## Architecture
 
 ```
-index.html          markup + CSS only; loads src/main.mjs as a module
 index.html          Vite entry; a <div id="root"> and one module script
 src/
   dsp/
@@ -152,6 +151,19 @@ Two things keep those memos effective; both are easy to break by accident:
 - **`App` uses a module-level `NO_SLICES` constant, not a literal `[]`.** An
   inline fallback is a new array every render and defeats `Waveform`'s memo on its
   own.
+
+### Changing the panel
+
+Adding or changing a control is one edit in `params.mjs` (range, default,
+formatter) plus one `<Control id="…">` in `App.jsx`. Do not add `useState` to a
+panel component, do not read values out of the DOM, and do not hand-roll a `.row`
+— go through `Row`/`Control` so invariant 5 holds.
+
+Layout and colour live in `src/styles.css`; the palette is the `:root` block at
+the top. After any visible change, **run the app and look at it** — `npm start`,
+then open the page. jsdom stubs canvas, so the component tests cannot tell you the
+panel renders. A screenshot caught two regressions during the React port that all
+28 tests passed straight through.
 
 If the panel feels laggy, **profile before optimising the DSP — it is almost
 certainly not the DSP.** Measured on a 4s break with a 25-event drag: the stretch
@@ -290,8 +302,9 @@ check. `npm start` and look at the panel after any UI change.
 
 Roughly in the order I'd tackle them:
 
-- **Batch runs on the main thread.** `btnAll` yields with `setTimeout(0)` between
-  files so the UI doesn't freeze outright, but a folder of long breaks stutters.
+- **Batch runs on the main thread.** `exportAll()` in `useStretcher.mjs` yields
+  with `setTimeout(0)` between files so the UI doesn't freeze outright, but a
+  folder of long breaks stutters.
   Moving `processBuffer` into a Web Worker pool is the clear next step — and now
   that `src/dsp/` is a browser-API-free ES module, a worker can `import` it
   directly with no extraction or duplication.
